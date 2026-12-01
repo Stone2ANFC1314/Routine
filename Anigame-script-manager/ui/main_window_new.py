@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -1142,22 +1143,11 @@ class TaskRow(QFrame):
         self._gear.clicked.connect(lambda: self.settings_requested.emit(self._index))
         lay.addWidget(self._gear)
 
-        # 从这里开始：把这一行设成队列起点，前面的跳过。
-        #
-        # 用途：跑到一半被打断了（关机、手动停、某个工具崩了），
-        # 第二天不想从头把所有任务重跑一遍。点一下这行，
-        # 下次「开始执行」就只跑它和它下面的。
-        #
-        # 用 「▶」 而不是文字：行上已经有「设置」和「×」，
-        # 再加一个中文按钮会挤。图标本身不够直观，所以配 tooltip。
-        self._start_here = QPushButton("▶")
-        self._start_here.setObjectName("RowStart")
-        self._start_here.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._start_here.setFixedSize(22, 22)
-        self._start_here.setCheckable(True)
-        self._start_here.setToolTip("设成队列起点：下次只从这一项开始跑")
-        self._start_here.clicked.connect(lambda: self.start_here_requested.emit(self._index))
-        lay.addWidget(self._start_here)
+        # 队列起点不走按钮，走右键菜单——行上已经有把手、序号、名字、
+        # 时长、等待方式、设置、删除，再加一个图标会挤成一团，
+        # 而这个功能一天用不上一次，藏在右键里正合适。
+        # 菜单本身在 MainWindow.contextMenuEvent 里建。
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
 
         # 删除：只在鼠标移上去时显示，平时不占视觉重量。
         # 删除是不可逆的（要从 config.json 里拿掉），所以放最右、且颜色压淡。
@@ -1178,6 +1168,33 @@ class TaskRow(QFrame):
     def leaveEvent(self, event) -> None:  # noqa: N802
         self._delete.setVisible(False)
         super().leaveEvent(event)
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802
+        """右键菜单：把这一行设成队列起点。"""
+        from PySide6.QtGui import QAction
+
+        menu = QMenu(self)
+
+        act_start = QAction("从这里开始", menu)
+        act_start.triggered.connect(lambda: self.start_here_requested.emit(self._index))
+        menu.addAction(act_start)
+
+        # 已经设成起点时，多给一个明确的取消项——
+        # 光靠「再点一次同一条」取消不够好发现。
+        if self.property("is_start"):
+            act_clear = QAction("取消起点（从头开始）", menu)
+            act_clear.triggered.connect(
+                lambda: self.start_here_requested.emit(self._index)
+            )
+            menu.addAction(act_clear)
+
+        menu.addSeparator()
+        act_settings = QAction("任务设置…", menu)
+        act_settings.triggered.connect(lambda: self.settings_requested.emit(self._index))
+        menu.addAction(act_settings)
+
+        menu.exec(event.globalPos())
+        event.accept()
 
     @staticmethod
     def _duration_text(minutes: int) -> str:
@@ -2414,18 +2431,26 @@ class MainWindow(QMainWindow):
             self._say(f"下次从「{name}」开始（本来就是第一项）")
 
     def _refresh_start_marks(self) -> None:
-        """把「起点」状态同步到每一行按钮的样子上。
+        """把「起点」状态同步到每一行上。
 
-        起点之前的行压暗，起点本身高亮——一眼能看出这次会跳过哪些。
+        起点之前的行压暗，跳过哪些一眼能看出来。
+        起点那一行除了不压暗，序号标签换成 ▶ 做标记。
         """
         start = self.config.start_at_order
         for i, row in enumerate(self._rows, start=1):
-            btn = getattr(row, "_start_here", None)
-            if btn is not None:
-                btn.blockSignals(True)
-                btn.setChecked(i == start)
-                btn.blockSignals(False)
+            row.setProperty("is_start", i == start)
             row.setProperty("skipped", bool(start and i < start))
+
+            # 序号标签：起点那行显示 ▶，其余显示数字。
+            # 这是唯一的常驻标记——右键菜单是藏起来的，
+            # 没有静态标记的话，第二天开机根本看不出起点设在哪。
+            idx = getattr(row, "_idx_label", None)
+            if idx is not None:
+                idx.setText("▶" if i == start else str(i))
+                idx.setProperty("is_start", i == start)
+                idx.style().unpolish(idx)
+                idx.style().polish(idx)
+
             row.style().unpolish(row)
             row.style().polish(row)
 

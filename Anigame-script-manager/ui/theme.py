@@ -525,24 +525,16 @@ def stylesheet(t: Theme) -> str:
         background-color: rgba(224, 108, 126, 170);
         color: #FFFFFF;
     }}
-    /* 队列起点按钮：▶。平时跟删除按钮一样弱，勾上之后变成强调色——
-       它是「这次会从这里开始」的唯一视觉标记，必须一眼看到。 */
-    QPushButton#RowStart {{
-        background-color: transparent;
-        color: rgba(237, 230, 245, 90);
-        border: 1px solid transparent;
-        border-radius: 11px;
-        font-size: 12px;
-        padding: 0;
-    }}
-    QPushButton#RowStart:hover {{
-        border-color: rgba(255, 255, 255, 70);
-        color: {t.on_dark};
-    }}
-    QPushButton#RowStart:checked {{
+    /* 队列起点标记：起点那一行的序号标签换成 ▶ 并强调。
+       右键菜单是藏起来的，没有静态标记第二天看不出起点在哪。
+       ▶ 是几何图形不是字母，11px 在圆底里显得又小又偏，
+       单独把这个状态的字号提到 13px 并加左内边距让它视觉居中。 */
+    QLabel#TaskIndex[is_start="true"] {{
         background-color: {t.accent};
         color: {t.accent_fg};
-        border-color: transparent;
+        border-radius: 10px;
+        font-size: 13px;
+        padding-left: 2px;
     }}
     /* 起点之前的行：压暗，表示这次会跳过。 */
     QFrame#TaskRow[skipped="true"] {{
