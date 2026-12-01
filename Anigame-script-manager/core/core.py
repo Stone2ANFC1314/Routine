@@ -372,6 +372,15 @@ class AppConfig:
     # 不走「每 N 分钟轮询、错过就补跑」那套：
     # 电脑睡眠醒来晚了不该补跑，否则可能半夜突然启动游戏。
     schedule_times: List[Dict[str, Any]] = field(default_factory=list)
+    # 队列起点：只跑这一项及其后面的，前面的跳过。
+    #
+    # 存的是任务的 order（1 起）。0 或超出范围 = 从头跑。
+    # 用途：跑到一半被打断（关机/手动停/某个工具崩了），
+    # 第二天不想把所有任务重来一遍。
+    #
+    # 为什么要持久化而不是只存在内存里：用户常常是当晚点了「从这里开始」，
+    # 第二天开机（甚至是自动定时启动）才跑。只放内存的话重启就丢了。
+    start_at_order: int = 0
     # 美图画廊的图片目录。空字符串 = 用默认位置（exe 旁的 Cyrene/）。
     # 想让图放在别处（比如另一个盘的大文件夹）就填绝对路径。
     gallery_dir: str = ""
@@ -417,6 +426,7 @@ class AppConfig:
             windows_startup=bool(data.get("windows_startup", False)),
             enable_timeout_screenshot=bool(data.get("enable_timeout_screenshot", False)),
             schedule_times=_parse_schedule(data.get("schedule_times")),
+            start_at_order=safe_int(data.get("start_at_order", 0), 0, 0),
             gallery_dir=str(data.get("gallery_dir", "") or "").strip(),
             tasks=tasks,
         )
@@ -431,6 +441,7 @@ class AppConfig:
             "windows_startup": self.windows_startup,
             "enable_timeout_screenshot": self.enable_timeout_screenshot,
             "schedule_times": [dict(item) for item in self.schedule_times],
+            "start_at_order": self.start_at_order,
             "gallery_dir": self.gallery_dir,
             "tasks": [task.to_dict() for task in self.tasks],
         }

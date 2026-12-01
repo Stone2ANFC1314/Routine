@@ -525,6 +525,32 @@ def stylesheet(t: Theme) -> str:
         background-color: rgba(224, 108, 126, 170);
         color: #FFFFFF;
     }}
+    /* 队列起点按钮：▶。平时跟删除按钮一样弱，勾上之后变成强调色——
+       它是「这次会从这里开始」的唯一视觉标记，必须一眼看到。 */
+    QPushButton#RowStart {{
+        background-color: transparent;
+        color: rgba(237, 230, 245, 90);
+        border: 1px solid transparent;
+        border-radius: 11px;
+        font-size: 12px;
+        padding: 0;
+    }}
+    QPushButton#RowStart:hover {{
+        border-color: rgba(255, 255, 255, 70);
+        color: {t.on_dark};
+    }}
+    QPushButton#RowStart:checked {{
+        background-color: {t.accent};
+        color: {t.accent_fg};
+        border-color: transparent;
+    }}
+    /* 起点之前的行：压暗，表示这次会跳过。 */
+    QFrame#TaskRow[skipped="true"] {{
+        background-color: rgba(255, 255, 255, 10);
+    }}
+    QFrame#TaskRow[skipped="true"] QLabel#TaskName {{
+        color: rgba(237, 230, 245, 110);
+    }}
 
     /* ---------- 底部 ---------- */
     /* 底栏压在壁纸上，用半透明深色而不是实心面板色，

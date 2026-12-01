@@ -1046,6 +1046,7 @@ class TaskRow(QFrame):
     timeout_edit_requested = Signal(int)  # index
     settings_requested = Signal(int)      # index，进齿轮设置
     delete_requested = Signal(int)        # index，从队列删除
+    start_here_requested = Signal(int)    # index，把这一行设成队列起点
 
     def __init__(self, task: TaskConfig, index: int, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1140,6 +1141,23 @@ class TaskRow(QFrame):
         self._gear.setToolTip("任务设置：程序路径、启动参数、等待方式、超时处理、启用…")
         self._gear.clicked.connect(lambda: self.settings_requested.emit(self._index))
         lay.addWidget(self._gear)
+
+        # 从这里开始：把这一行设成队列起点，前面的跳过。
+        #
+        # 用途：跑到一半被打断了（关机、手动停、某个工具崩了），
+        # 第二天不想从头把所有任务重跑一遍。点一下这行，
+        # 下次「开始执行」就只跑它和它下面的。
+        #
+        # 用 「▶」 而不是文字：行上已经有「设置」和「×」，
+        # 再加一个中文按钮会挤。图标本身不够直观，所以配 tooltip。
+        self._start_here = QPushButton("▶")
+        self._start_here.setObjectName("RowStart")
+        self._start_here.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._start_here.setFixedSize(22, 22)
+        self._start_here.setCheckable(True)
+        self._start_here.setToolTip("设成队列起点：下次只从这一项开始跑")
+        self._start_here.clicked.connect(lambda: self.start_here_requested.emit(self._index))
+        lay.addWidget(self._start_here)
 
         # 删除：只在鼠标移上去时显示，平时不占视觉重量。
         # 删除是不可逆的（要从 config.json 里拿掉），所以放最右、且颜色压淡。
@@ -1898,6 +1916,10 @@ class MainWindow(QMainWindow):
         self.config.gallery_dir = text.strip()
         self.manager.save(self.config)
         self._update_gallery_info()
+        """路径一改就存盘，并刷新下面的统计。不用点保存。"""
+        self.config.gallery_dir = text.strip()
+        self.manager.save(self.config)
+        self._update_gallery_info()
 
     # ---------------- 定时启动 ----------------
 
@@ -2364,6 +2386,67 @@ class MainWindow(QMainWindow):
         self._rebuild_queue()
         self._say(f"已删除任务：{task.name}")
 
+    # ---- 队列起点 ----
+
+    def set_start_here(self, index: int) -> None:
+        """把第 index 行设成起点；再点一次同一条就取消。"""
+        tasks = self.config.tasks
+        if not (1 <= index <= len(tasks)):
+            return
+        current = self.config.start_at_order
+
+        if current == index:
+            # 再点一次 = 取消，回到从头跑
+            self.config.start_at_order = 0
+            self.manager.save(self.config)
+            self._refresh_start_marks()
+            self._say("已取消起点，下次从头开始")
+            return
+
+        self.config.start_at_order = index
+        self.manager.save(self.config)
+        self._refresh_start_marks()
+        name = tasks[index - 1].name
+        skipped = index - 1
+        if skipped:
+            self._say(f"下次从「{name}」开始，跳过前 {skipped} 项")
+        else:
+            self._say(f"下次从「{name}」开始（本来就是第一项）")
+
+    def _refresh_start_marks(self) -> None:
+        """把「起点」状态同步到每一行按钮的样子上。
+
+        起点之前的行压暗，起点本身高亮——一眼能看出这次会跳过哪些。
+        """
+        start = self.config.start_at_order
+        for i, row in enumerate(self._rows, start=1):
+            btn = getattr(row, "_start_here", None)
+            if btn is not None:
+                btn.blockSignals(True)
+                btn.setChecked(i == start)
+                btn.blockSignals(False)
+            row.setProperty("skipped", bool(start and i < start))
+            row.style().unpolish(row)
+            row.style().polish(row)
+
+    def _run_start_index(self) -> int:
+        """算出这次该从「启用任务列表」里的第几个开始（0 起）。
+
+        start_at_order 存的是全量 tasks 里的 order，但实际执行只跑启用中的
+        那些，两者下标对不上。这里按 order 找位置。
+        """
+        start = self.config.start_at_order
+        if not start:
+            return 0
+        run_tasks = sorted(
+            (t for t in self.config.tasks if t.enabled), key=lambda t: t.order
+        )
+        for i, t in enumerate(run_tasks):
+            if t.order >= start:
+                return i
+        # 起点已经被停用或删了：回到从头
+        return 0
+
     def _rebuild_queue(self) -> None:
         while self.queue_layout.count() > 1:
             item = self.queue_layout.takeAt(0)
@@ -2380,10 +2463,12 @@ class MainWindow(QMainWindow):
             row.timeout_edit_requested.connect(self.edit_timeout)
             row.settings_requested.connect(self.open_task_settings)
             row.delete_requested.connect(self.delete_task)
+            row.start_here_requested.connect(self.set_start_here)
             self.queue_layout.insertWidget(self.queue_layout.count() - 1, row)
             self._rows.append(row)
         enabled = sum(1 for t in tasks if t.enabled)
         self.count_label.setText(f"{enabled} 项启用 · 共 {len(tasks)} 项")
+        self._refresh_start_marks()
 
     def move_task(self, src: int, dst: int) -> None:
         """拖动结束后把「界面上的顺序」写回配置。
@@ -2554,6 +2639,22 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP_NAME, "没有启用的任务。")
             return
         run_tasks.sort(key=lambda t: t.order)
+
+        # 从指定位置开始：前面那些跳过。
+        start_idx = self._run_start_index()
+        if start_idx > 0:
+            skipped = [t.name for t in run_tasks[:start_idx]]
+            run_tasks = run_tasks[start_idx:]
+            if not run_tasks:
+                QMessageBox.information(
+                    self, APP_NAME,
+                    "起点之后没有启用的任务了。\n取消起点，或把后面的任务重新启用。"
+                )
+                return
+            logger_preview = "、".join(skipped[:3])
+            if len(skipped) > 3:
+                logger_preview += f" 等 {len(skipped)} 项"
+            self.append_log(f"从「{run_tasks[0].name}」开始，跳过：{logger_preview}")
 
         logger = FileLogger(self.base_dir / "logs")
         stats = RuntimeStatsManager(self.base_dir)
