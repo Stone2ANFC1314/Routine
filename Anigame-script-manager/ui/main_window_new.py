@@ -1338,6 +1338,9 @@ class MainWindow(QMainWindow):
         self.worker_thread: QThread | None = None
         self._rows: list[TaskRow] = []
         self._elapsed = 0
+        # 队列起点（第几行，0 = 从头）。只在内存里，重启即忘——
+        # 默认永远从第一项开始，见 set_start_here 的说明。
+        self._start_at_row = 0
 
         self.setWindowTitle(f"{APP_NAME} · 涟漪")
         self.resize(1120, 720)
@@ -2406,29 +2409,32 @@ class MainWindow(QMainWindow):
     # ---- 队列起点 ----
 
     def set_start_here(self, index: int) -> None:
-        """把第 index 行设成起点；再点一次同一条就取消。"""
+        """把第 index 行设成起点；再点一次同一条就取消。
+
+        只存在内存里、**不写 config.json**：起点是「这一次」的临时决定，
+        不是长期设置。默认永远从第一项开始。
+        上次断电后点了「从第 3 项开始」，下次开机理应从第 1 项跑，
+        不然会莫名其妙漏掉前面两个。
+        """
         tasks = self.config.tasks
         if not (1 <= index <= len(tasks)):
             return
-        current = self.config.start_at_order
 
-        if current == index:
+        if self._start_at_row == index:
             # 再点一次 = 取消，回到从头跑
-            self.config.start_at_order = 0
-            self.manager.save(self.config)
+            self._start_at_row = 0
             self._refresh_start_marks()
-            self._say("已取消起点，下次从头开始")
+            self._say("已取消起点，本次从头开始")
             return
 
-        self.config.start_at_order = index
-        self.manager.save(self.config)
+        self._start_at_row = index
         self._refresh_start_marks()
         name = tasks[index - 1].name
         skipped = index - 1
         if skipped:
-            self._say(f"下次从「{name}」开始，跳过前 {skipped} 项")
+            self._say(f"本次从「{name}」开始，跳过前 {skipped} 项")
         else:
-            self._say(f"下次从「{name}」开始（本来就是第一项）")
+            self._say(f"本次从「{name}」开始（本来就是第一项）")
 
     def _refresh_start_marks(self) -> None:
         """把「起点」状态同步到每一行上。
@@ -2436,14 +2442,14 @@ class MainWindow(QMainWindow):
         起点之前的行压暗，跳过哪些一眼能看出来。
         起点那一行除了不压暗，序号标签换成 ▶ 做标记。
         """
-        start = self.config.start_at_order
+        start = getattr(self, "_start_at_row", 0)
         for i, row in enumerate(self._rows, start=1):
             row.setProperty("is_start", i == start)
             row.setProperty("skipped", bool(start and i < start))
 
             # 序号标签：起点那行显示 ▶，其余显示数字。
             # 这是唯一的常驻标记——右键菜单是藏起来的，
-            # 没有静态标记的话，第二天开机根本看不出起点设在哪。
+            # 光靠菜单看不出起点设在哪。
             idx = getattr(row, "_idx_label", None)
             if idx is not None:
                 idx.setText("▶" if i == start else str(i))
@@ -2457,10 +2463,10 @@ class MainWindow(QMainWindow):
     def _run_start_index(self) -> int:
         """算出这次该从「启用任务列表」里的第几个开始（0 起）。
 
-        start_at_order 存的是全量 tasks 里的 order，但实际执行只跑启用中的
-        那些，两者下标对不上。这里按 order 找位置。
+        _start_at_row 是界面上第几行（全量 tasks 的 order），
+        实际执行只跑启用中的那些，两者下标对不上。这里按 order 找位置。
         """
-        start = self.config.start_at_order
+        start = getattr(self, "_start_at_row", 0)
         if not start:
             return 0
         run_tasks = sorted(
@@ -2739,6 +2745,11 @@ class MainWindow(QMainWindow):
         self.stop_button.setEnabled(False)
         for row in self._rows:
             row.set_active(False)
+        # 一次跑完就把起点清掉：它是「这一次从哪开始」的临时决定，
+        # 留着的话下次点开始会莫名其妙跳过前面几项。
+        if getattr(self, "_start_at_row", 0):
+            self._start_at_row = 0
+            self._refresh_start_marks()
         self._say("已完成（有异常）" if had_error else "已完成")
 
     def _on_shutdown_prompt(self, delay: int) -> None:
